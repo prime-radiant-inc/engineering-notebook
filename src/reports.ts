@@ -198,6 +198,32 @@ export function latestReport(db: Database, weekLabel: string): StoredReport | nu
   return row ?? null;
 }
 
+export function getReportVersions(db: Database): { weekLabel: string; versions: number[] }[] {
+  const rows = db.query(
+    `SELECT week_label, version FROM weekly_reports ORDER BY week_start DESC, version DESC`
+  ).all() as { week_label: string; version: number }[];
+
+  const map = new Map<string, number[]>();
+  for (const row of rows) {
+    if (!map.has(row.week_label)) map.set(row.week_label, []);
+    map.get(row.week_label)!.push(row.version);
+  }
+  return Array.from(map, ([weekLabel, versions]) => ({ weekLabel, versions }));
+}
+
+export function getReport(db: Database, weekLabel: string, version?: number): StoredReport | null {
+  if (version === undefined) {
+    return latestReport(db, weekLabel);
+  }
+  const row = db
+    .query(
+      `SELECT markdown, version, generated_at, template_source
+       FROM weekly_reports WHERE week_label = ? AND version = ?`
+    )
+    .get(weekLabel, version) as StoredReport | null;
+  return row ?? null;
+}
+
 /** Write the week's markdown to `<dir>/<week_label>.md`, returning the path. */
 export function exportMarkdown(dir: string, weekLabel: string, markdown: string): string {
   mkdirSync(dir, { recursive: true });

@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach } from "bun:test";
-import { gatherEntries, buildVars, parseSections, storeReport, generateReport, exportMarkdown, NoEntriesError } from "./reports";
+import { gatherEntries, buildVars, parseSections, storeReport, generateReport, exportMarkdown, NoEntriesError, getReportVersions, getReport } from "./reports";
 import { weekRangeForLabel } from "./week";
 import { initDb, closeDb } from "./db";
 import { mkdtempSync, rmSync, readFileSync, existsSync } from "fs";
@@ -177,5 +177,91 @@ describe("exportMarkdown", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("getReportVersions", () => {
+  let dir: string;
+  let db: ReturnType<typeof initDb>;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "en-reports-"));
+    db = initDb(join(dir, "t.db"));
+    seed(db);
+    db.exec(`
+      INSERT INTO weekly_reports (week_label, week_start, week_end, version, markdown, sections, entry_ids, template_source, model_used, generated_at)
+      VALUES
+        ('2026-W31', '2026-07-27', '2026-08-02', 1, '## Summary\nv1', '{}', '[]', 'default', 'm', datetime('now')),
+        ('2026-W31', '2026-07-27', '2026-08-02', 2, '## Summary\nv2', '{}', '[]', 'default', 'm', datetime('now')),
+        ('2026-W31', '2026-07-27', '2026-08-02', 3, '## Summary\nv3', '{}', '[]', 'default', 'm', datetime('now')),
+        ('2026-W30', '2026-07-20', '2026-07-26', 1, '## Summary\nW30 v1', '{}', '[]', 'default', 'm', datetime('now'));
+    `);
+  });
+
+  afterEach(() => {
+    closeDb();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("returns versions grouped by week label, sorted by week_start DESC", () => {
+    const versions = getReportVersions(db);
+    expect(versions.length).toBe(2);
+    expect(versions[0].weekLabel).toBe("2026-W31");
+    expect(versions[0].versions).toEqual([3, 2, 1]);
+    expect(versions[1].weekLabel).toBe("2026-W30");
+    expect(versions[1].versions).toEqual([1]);
+  });
+
+  test("returns empty array when no reports exist", () => {
+    db.exec("DELETE FROM weekly_reports");
+    const versions = getReportVersions(db);
+    expect(versions).toEqual([]);
+  });
+});
+
+describe("getReport", () => {
+  let dir: string;
+  let db: ReturnType<typeof initDb>;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "en-reports-"));
+    db = initDb(join(dir, "t.db"));
+    seed(db);
+    db.exec(`
+      INSERT INTO weekly_reports (week_label, week_start, week_end, version, markdown, sections, entry_ids, template_source, model_used, generated_at)
+      VALUES
+        ('2026-W31', '2026-07-27', '2026-08-02', 1, '## Summary\nv1', '{}', '[]', 'default', 'm', datetime('now')),
+        ('2026-W31', '2026-07-27', '2026-08-02', 2, '## Summary\nv2', '{}', '[]', 'default', 'm', datetime('now')),
+        ('2026-W31', '2026-07-27', '2026-08-02', 3, '## Summary\nv3', '{}', '[]', 'default', 'm', datetime('now'));
+    `);
+  });
+
+  afterEach(() => {
+    closeDb();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("returns specific version when provided", () => {
+    const report = getReport(db, "2026-W31", 2);
+    expect(report).not.toBeNull();
+    expect(report?.markdown).toBe("## Summary\nv2");
+    expect(report?.version).toBe(2);
+  });
+
+  test("returns latest version when version is not specified", () => {
+    const report = getReport(db, "2026-W31");
+    expect(report).not.toBeNull();
+    expect(report?.markdown).toBe("## Summary\nv3");
+    expect(report?.version).toBe(3);
+  });
+
+  test("returns null when week not found", () => {
+    const report = getReport(db, "2026-W99");
+    expect(report).toBeNull();
+  });
+
+  test("returns null when specific version not found", () => {
+    const report = getReport(db, "2026-W31", 99);
+    expect(report).toBeNull();
   });
 });
