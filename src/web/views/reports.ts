@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { escapeHtml } from "./helpers";
-import { latestReport, NoEntriesError } from "../../reports";
+import { latestReport, NoEntriesError, getReportVersions } from "../../reports";
 import { renderMarkdown } from "./markdown";
 
 export type JobState = "pending" | "done" | "empty" | "error";
@@ -76,4 +76,36 @@ export function renderJobStatus(id: string): string {
   }
   const target = job.week ? `/reports?week=${encodeURIComponent(job.week)}` : "/reports";
   return `<span hx-get="${target}" hx-trigger="load" hx-target="body">Done — reloading.</span>`;
+}
+
+export function renderReportsIndex(db: Database, activeWeek: string | null, activeVersion: number | null): string {
+  const versions = getReportVersions(db);
+  if (versions.length === 0) {
+    return `<div class="reports-index"></div>`;
+  }
+  const sections = versions.map(v => {
+    const isSelectedWeek = activeWeek === v.weekLabel;
+    const isOpen = isSelectedWeek;
+    const versionLinks = v.versions.map(ver => {
+      const isSelectedVer = activeWeek === v.weekLabel && activeVersion === ver;
+      return `<a href="/reports?week=${encodeURIComponent(v.weekLabel)}&version=${ver}" 
+                class="index-item ${isSelectedVer ? 'selected' : ''}"
+                hx-get="/reports?week=${encodeURIComponent(v.weekLabel)}&version=${ver}"
+                hx-target="#panel-main">v${ver}</a>`;
+    }).join('');
+
+    return `
+      <details ${isOpen ? 'open' : ''} class="week-group">
+        <summary class="index-item ${isSelectedWeek ? 'selected' : ''}" 
+                 hx-get="/reports?week=${encodeURIComponent(v.weekLabel)}" 
+                 hx-target="#panel-main">
+          <span class="index-item-title">${escapeHtml(v.weekLabel)}</span>
+        </summary>
+        <div class="version-list">
+          ${versionLinks}
+        </div>
+      </details>`;
+  }).join('');
+
+  return `<div class="reports-index">${sections}</div>`;
 }

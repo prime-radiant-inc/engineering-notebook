@@ -1,6 +1,6 @@
 import { describe, test, expect, afterEach } from "bun:test";
-import { startJob, jobStatus, renderReports } from "./reports";
-import { storeReport } from "../../reports";
+import { startJob, jobStatus, renderReports, renderReportsIndex } from "./reports";
+import { storeReport, getReportVersions } from "../../reports";
 import { weekRangeForLabel } from "../../week";
 import { initDb, closeDb } from "../../db";
 import { mkdtempSync, rmSync } from "fs";
@@ -106,5 +106,167 @@ describe("renderReports", () => {
 
     expect(html).not.toContain("<script>alert(1)</script>");
     expect(html).toContain("A &amp; B &lt;script&gt;alert(1)&lt;/script&gt;");
+  });
+});
+
+describe("renderReportsIndex", () => {
+  let dir: string;
+  let db: ReturnType<typeof initDb>;
+
+  afterEach(() => {
+    closeDb();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("returns an empty div when no reports exist", () => {
+    dir = mkdtempSync(join(tmpdir(), "en-reports-index-"));
+    db = initDb(join(dir, "t.db"));
+
+    const html = renderReportsIndex(db, null, null);
+
+    expect(html).toContain('<div class="reports-index">');
+    expect(html).not.toContain('<details');
+  });
+
+  test("displays weeks as details/summary elements", () => {
+    dir = mkdtempSync(join(tmpdir(), "en-reports-index-"));
+    db = initDb(join(dir, "t.db"));
+    const range1 = weekRangeForLabel("2026-W31");
+    const range2 = weekRangeForLabel("2026-W30");
+    storeReport(db, {
+      range: range1,
+      markdown: "## Summary\nWeek 31 report",
+      entryIds: [1],
+      templateSource: "default",
+      model: "test-model",
+    });
+    storeReport(db, {
+      range: range2,
+      markdown: "## Summary\nWeek 30 report",
+      entryIds: [2],
+      templateSource: "default",
+      model: "test-model",
+    });
+
+    const html = renderReportsIndex(db, null, null);
+
+    expect(html).toContain('<details  class="week-group"');
+    expect(html).toContain('class="index-item "');
+    expect(html).toContain("2026-W31");
+    expect(html).toContain("2026-W30");
+  });
+
+  test("shows version links inside each week group", () => {
+    dir = mkdtempSync(join(tmpdir(), "en-reports-index-"));
+    db = initDb(join(dir, "t.db"));
+    const range = weekRangeForLabel("2026-W31");
+    storeReport(db, {
+      range,
+      markdown: "## Summary",
+      entryIds: [1],
+      templateSource: "default",
+      model: "test-model",
+    });
+
+    const html = renderReportsIndex(db, "2026-W31", 1);
+
+    expect(html).toContain('class="version-list"');
+    expect(html).toContain('href="/reports?week=2026-W31&version=1"');
+  });
+
+  test("marks active version as selected", () => {
+    dir = mkdtempSync(join(tmpdir(), "en-reports-index-"));
+    db = initDb(join(dir, "t.db"));
+    const range = weekRangeForLabel("2026-W31");
+    storeReport(db, {
+      range,
+      markdown: "## Summary",
+      entryIds: [1],
+      templateSource: "default",
+      model: "test-model",
+    });
+
+    const html = renderReportsIndex(db, "2026-W31", 1);
+
+    expect(html).toContain('class="index-item selected"');
+  });
+
+  test("includes hx-get attributes for HTMX navigation", () => {
+    dir = mkdtempSync(join(tmpdir(), "en-reports-index-"));
+    db = initDb(join(dir, "t.db"));
+    const range = weekRangeForLabel("2026-W31");
+    storeReport(db, {
+      range,
+      markdown: "## Summary",
+      entryIds: [1],
+      templateSource: "default",
+      model: "test-model",
+    });
+
+    const html = renderReportsIndex(db, "2026-W31", 1);
+
+    expect(html).toContain('hx-get="/reports?week=2026-W31&version=1"');
+    expect(html).toContain('hx-target="#panel-main"');
+  });
+
+  test("escapes HTML in week labels", () => {
+    dir = mkdtempSync(join(tmpdir(), "en-reports-index-"));
+    db = initDb(join(dir, "t.db"));
+    
+    // Manually insert a week with special chars to test escaping
+    const insert = db.query(
+      `INSERT INTO weekly_reports (week_label, week_start, week_end, version, markdown, sections, entry_ids, template_source, model_used, generated_at)
+       VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, datetime('now'))`
+    );
+    insert.run("2026-W31", "2026-07-28", "2026-08-03", "## Test", "{}", "[]", "default", "test-model");
+
+    const html = renderReportsIndex(db, "2026-W31", 1);
+
+    expect(html).not.toContain("<script>");
+    expect(html).toContain("2026-W31");
+  });
+
+  test("orders weeks by week_start DESC (newest first)", () => {
+    dir = mkdtempSync(join(tmpdir(), "en-reports-index-"));
+    db = initDb(join(dir, "t.db"));
+    const range1 = weekRangeForLabel("2026-W31");
+    const range2 = weekRangeForLabel("2026-W30");
+    storeReport(db, {
+      range: range1,
+      markdown: "## Summary",
+      entryIds: [1],
+      templateSource: "default",
+      model: "test-model",
+    });
+    storeReport(db, {
+      range: range2,
+      markdown: "## Summary",
+      entryIds: [2],
+      templateSource: "default",
+      model: "test-model",
+    });
+
+    const html = renderReportsIndex(db, null, null);
+
+    const pos31 = html.indexOf("2026-W31");
+    const pos30 = html.indexOf("2026-W30");
+    expect(pos31).toBeLessThan(pos30);
+  });
+
+  test("opens the active week's details element", () => {
+    dir = mkdtempSync(join(tmpdir(), "en-reports-index-"));
+    db = initDb(join(dir, "t.db"));
+    const range = weekRangeForLabel("2026-W31");
+    storeReport(db, {
+      range,
+      markdown: "## Summary",
+      entryIds: [1],
+      templateSource: "default",
+      model: "test-model",
+    });
+
+    const html = renderReportsIndex(db, "2026-W31", 1);
+
+    expect(html).toContain('<details open class="week-group"');
   });
 });

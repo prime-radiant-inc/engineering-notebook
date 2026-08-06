@@ -786,6 +786,16 @@ export function renderLayout(title: string, content: LayoutContent): string {
     .transcript-tool pre { white-space:pre-wrap; margin:6px 0 0; font-family:monospace; font-size:11px; }
     .transcript-tool .tool-result { border-top:1px solid var(--border-subtle); margin-top:6px; padding-top:6px; }
     .transcript-warning { color:#b91c1c; font-size:12px; margin:8px 0; }
+
+    /* Reports index (history pane) */
+    .week-group summary { cursor: pointer; list-style: none; }
+    .week-group summary::-webkit-details-marker { display: none; }
+    .version-list { padding-left: 12px; }
+    .week-group details { font-size: 12px; }
+    .week-group .index-item { font-size: 12px; }
+    .week-group .index-item-title { font-size: 13px; font-weight: 600; }
+    .week-group .index-item.selected { background: rgba(0,0,0,0.05); }
+    .week-group .version-list .index-item { padding: 4px 12px; margin: 1px 0; }
   </style>
 </head>
 <body>
