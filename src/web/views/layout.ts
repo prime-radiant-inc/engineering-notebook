@@ -59,7 +59,7 @@ export function renderLayout(title: string, content: LayoutContent): string {
   } else if (isTwoPanel(content)) {
     bodyHtml = `
       <div class="panels">
-        <div class="panel panel-index" id="panel-index">${content.panelIndex}</div>
+        <div class="panel panel-index two-panel" id="panel-index">${content.panelIndex}</div>
         <div class="panel panel-main" id="panel-main">${content.panelMain}</div>
       </div>`;
   } else if (isFullWidth(content)) {
@@ -187,6 +187,14 @@ export function renderLayout(title: string, content: LayoutContent): string {
       flex: 1;
       padding: 20px 24px;
       position: relative;
+    }
+    /* Two-panel layout (reports history sidebar + report viewer) */
+    .panel-index.two-panel {
+      width: 240px;
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      flex-shrink: 0;
+      padding: 12px 0;
     }
     .panel-main {
       flex: 1;
