@@ -206,10 +206,10 @@ describe("getReportVersions", () => {
   test("returns versions grouped by week label, sorted by week_start DESC", () => {
     const versions = getReportVersions(db);
     expect(versions.length).toBe(2);
-    expect(versions[0].weekLabel).toBe("2026-W31");
-    expect(versions[0].versions).toEqual([3, 2, 1]);
-    expect(versions[1].weekLabel).toBe("2026-W30");
-    expect(versions[1].versions).toEqual([1]);
+    expect(versions[0]!.weekLabel).toBe("2026-W31");
+    expect(versions[0]!.versions).toEqual([3, 2, 1]);
+    expect(versions[1]!.weekLabel).toBe("2026-W30");
+    expect(versions[1]!.versions).toEqual([1]);
   });
 
   test("returns empty array when no reports exist", () => {

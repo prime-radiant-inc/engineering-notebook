@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { escapeHtml } from "./helpers";
-import { latestReport, NoEntriesError, getReportVersions } from "../../reports";
+import { latestReport, NoEntriesError, getReportVersions, getReport } from "../../reports";
 import { renderMarkdown } from "./markdown";
 
 export type JobState = "pending" | "done" | "empty" | "error";
@@ -38,8 +38,8 @@ export function jobStatus(id: string): Job | null {
   return jobs.get(id) ?? null;
 }
 
-export function renderReports(db: Database, weekLabel: string): string {
-  const report = latestReport(db, weekLabel);
+export function renderReports(db: Database, weekLabel: string, version?: number): string {
+  const report = getReport(db, weekLabel, version);
 
   const body = report
     ? `<div class="report-meta">v${report.version} · generated ${escapeHtml(report.generated_at)} · template: ${escapeHtml(report.template_source)}</div>
@@ -51,7 +51,10 @@ export function renderReports(db: Database, weekLabel: string): string {
   // is simply unreachable.
   return `
     <div class="report-header">
-      <h1>Weekly Report — ${escapeHtml(weekLabel)}</h1>
+      <h1 class="report-title">
+        Weekly Report — ${escapeHtml(weekLabel)}
+        ${version ? ` <span class="version-tag">(v${version})</span>` : ''}
+      </h1>
       <form hx-post="/reports/generate" hx-vals='{"week": "${escapeHtml(weekLabel)}"}' hx-target="#report-status" hx-swap="innerHTML">
         <button type="submit">Generate</button>
       </form>
