@@ -17,7 +17,13 @@ type FullWidthContent = {
   activeTab: "calendar" | "reports";
 };
 
-type LayoutContent = ThreePanelContent | SingleContent | FullWidthContent;
+type TwoPanelContent = {
+  activeTab: "reports";
+  panelIndex: string;
+  panelMain: string;
+};
+
+type LayoutContent = ThreePanelContent | SingleContent | FullWidthContent | TwoPanelContent;
 
 function isThreePanel(c: LayoutContent): c is ThreePanelContent {
   return "panel1" in c;
@@ -27,9 +33,14 @@ function isFullWidth(c: LayoutContent): c is FullWidthContent {
   return "fullBody" in c;
 }
 
+function isTwoPanel(c: LayoutContent): c is TwoPanelContent {
+  return "panelIndex" in c && "panelMain" in c;
+}
+
 export function renderLayout(title: string, content: LayoutContent): string {
   const activeTab = isThreePanel(content) ? content.activeTab
     : isFullWidth(content) ? content.activeTab
+    : isTwoPanel(content) ? content.activeTab
     : (content as SingleContent).activeTab;
   const journalActive = activeTab === "journal";
   const projectsActive = activeTab === "projects";
@@ -44,6 +55,12 @@ export function renderLayout(title: string, content: LayoutContent): string {
         <div class="panel panel-index" id="panel-index">${content.panel1}</div>
         <div class="panel panel-entries" id="panel-entries">${content.panel2}</div>
         <div class="panel panel-detail" id="panel-detail">${content.panel3}</div>
+      </div>`;
+  } else if (isTwoPanel(content)) {
+    bodyHtml = `
+      <div class="panels">
+        <div class="panel panel-index" id="panel-index">${content.panelIndex}</div>
+        <div class="panel panel-main" id="panel-main">${content.panelMain}</div>
       </div>`;
   } else if (isFullWidth(content)) {
     bodyHtml = `<div class="full-content">${content.fullBody}</div>`;
@@ -170,6 +187,12 @@ export function renderLayout(title: string, content: LayoutContent): string {
       flex: 1;
       padding: 20px 24px;
       position: relative;
+    }
+    .panel-main {
+      flex: 1;
+      padding: 20px 24px;
+      position: relative;
+      overflow-y: auto;
     }
     .panel-dismiss {
       position: absolute;
