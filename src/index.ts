@@ -93,10 +93,13 @@ switch (command) {
     const projectIdx = process.argv.indexOf("--project");
     const filterProject = projectIdx !== -1 ? process.argv[projectIdx + 1] : undefined;
     const all = process.argv.includes("--all");
+    // Entries are skipped once written. --regenerate is the deliberate opt-in to
+    // rewrite them, which is what you want for a day still being worked on.
+    const regenerate = process.argv.includes("--regenerate");
 
     if (!filterDate && !filterProject && !all) {
       const { groupSessionsByDateAndProject } = await import("./summarize");
-      const groups = groupSessionsByDateAndProject(db, undefined, undefined, config.day_start_hour);
+      const groups = groupSessionsByDateAndProject(db, undefined, undefined, config.day_start_hour, regenerate);
       console.log(`Found ${groups.length} unsummarized date+project group(s).`);
       console.log("Use --all to summarize everything, or --date/--project to filter.");
       closeDb();
@@ -108,7 +111,7 @@ switch (command) {
     console.log(`Summarizing with ${providerModel(config.summary_provider)}...`);
     const result = await summarizeAll(db, filterDate, filterProject, (done, total, group) => {
       console.log(`[${done + 1}/${total}] Summarizing ${group.projectName} (${group.date})...`);
-    }, config.day_start_hour, config.summary_instructions, config.summary_provider);
+    }, config.day_start_hour, config.summary_instructions, config.summary_provider, regenerate);
 
     console.log(`Summarized: ${result.summarized}, Skipped: ${result.skipped}, Errors: ${result.errors.length}`);
     if (result.skipped > 0) {

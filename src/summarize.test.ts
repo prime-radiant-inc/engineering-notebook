@@ -329,12 +329,24 @@ describe("re-summarizing an explicitly named date", () => {
     rmSync(tempDir, { recursive: true, force: true });
   });
 
-  test("includes an already-summarized group when its date is named explicitly", () => {
-    // A day that is still being worked on has a stale entry; naming the date is
-    // a deliberate request to regenerate it.
-    const groups = groupSessionsByDateAndProject(db, "2026-02-20");
+  test("skips an already-summarized group even when its date is named explicitly", () => {
+    // Naming a date used to imply "regenerate". It no longer does: a re-run over
+    // a past date would redo work already written, and a group that can never
+    // succeed (transcript larger than the model's context) would report a fresh
+    // failure on every run for a day that is in fact already summarized.
+    expect(groupSessionsByDateAndProject(db, "2026-02-20").length).toBe(0);
+  });
+
+  test("regenerate re-includes an already-summarized group", () => {
+    // The refresh path is still available, just explicit — this is what you want
+    // for a day still being worked on, whose entry was written before it ended.
+    const groups = groupSessionsByDateAndProject(db, "2026-02-20", undefined, 5, true);
     expect(groups.length).toBe(1);
     expect(groups[0]!.date).toBe("2026-02-20");
+  });
+
+  test("regenerate without a date filter re-includes it too", () => {
+    expect(groupSessionsByDateAndProject(db, undefined, undefined, 5, true).length).toBe(1);
   });
 
   test("still skips already-summarized groups when no date is named", () => {

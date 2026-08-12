@@ -132,7 +132,8 @@ export function groupSessionsByDateAndProject(
   db: Database,
   filterDate?: string,
   filterProject?: string,
-  dayStartHour: number = 5
+  dayStartHour: number = 5,
+  regenerate: boolean = false
 ): SessionGroup[] {
   // Build a simple WHERE clause — no NOT EXISTS in SQL.
   // We filter out already-summarized (project, date) combos in TypeScript
@@ -229,11 +230,17 @@ export function groupSessionsByDateAndProject(
     // Apply the date filter against the logical date.
     if (filterDate && group.date !== filterDate) continue;
 
-    // Skip combos that already have an entry — unless the caller named the date
-    // outright, which is a deliberate request to regenerate it. A day still being
-    // worked on gets summarized long before it is over, and without this there is
-    // no way to refresh it short of deleting the row by hand.
-    if (!filterDate && summarized.has(`${group.date}|${group.projectId}`)) continue;
+    // Skip combos that already have an entry. Refreshing one is still possible,
+    // but it now takes an explicit `regenerate` — naming a date no longer implies
+    // it.
+    //
+    // Naming the date used to be the refresh signal, on the reasoning that a day
+    // still in progress gets summarized before it is over. That reasoning holds
+    // for *today*, but it made every re-run of a past date redo work that was
+    // already done, and it made a group that can never succeed — a transcript
+    // too large for the model's context — fail again on every single run,
+    // reporting a failure for a day that is in fact already written.
+    if (!regenerate && summarized.has(`${group.date}|${group.projectId}`)) continue;
 
     result.push(group);
   }
@@ -427,9 +434,10 @@ export async function summarizeAll(
   onProgress?: (done: number, total: number, group: SessionGroup) => void,
   dayStartHour: number = 5,
   summaryInstructions?: string,
-  provider?: SummaryProvider
+  provider?: SummaryProvider,
+  regenerate: boolean = false
 ): Promise<{ summarized: number; skipped: number; skipReasons: string[]; errors: string[] }> {
-  const groups = groupSessionsByDateAndProject(db, filterDate, filterProject, dayStartHour);
+  const groups = groupSessionsByDateAndProject(db, filterDate, filterProject, dayStartHour, regenerate);
   let summarized = 0;
   let skipped = 0;
   const skipReasons: string[] = [];
