@@ -73,6 +73,13 @@ switch (command) {
       for (const err of result.errors.slice(0, 10)) {
         console.error(`  ${err}`);
       }
+      // Same reasoning as summarize below: a caller must be able to see this.
+      // These are per-file parse failures and have been 0 on every recorded
+      // run, so a non-zero exit here means something genuinely changed. The
+      // OpenCode "sync failed / database locked" case is caught above and is
+      // deliberately NOT one of these — it is transient and documented as
+      // non-fatal, and must not fail the nightly.
+      process.exitCode = 1;
     }
     closeDb();
     break;
@@ -113,6 +120,13 @@ switch (command) {
       for (const err of result.errors.slice(0, 10)) {
         console.error(`  ${err}`);
       }
+      // Exit non-zero so a scheduled caller can tell a failed run from a clean
+      // one. Without this, a night where every group errored \u2014 a renamed model,
+      // an unreachable host \u2014 still exited 0 and looked healthy to launchd. A
+      // real case ran three nights that way before anyone noticed.
+      // Skips are deliberately excluded: a transcript with nothing worth
+      // summarizing is a correct outcome, not a failure.
+      process.exitCode = 1;
     }
     closeDb();
     break;
