@@ -129,9 +129,14 @@ to a differently-shaped default.
 Start the web server.
 
 ```sh
-engineering-notebook serve              # default port 3000
-engineering-notebook serve --port 8080  # custom port
+engineering-notebook serve                   # default port 3000, loopback only
+engineering-notebook serve --port 8080       # custom port
+engineering-notebook serve --host 0.0.0.0    # expose on the local network
 ```
+
+The server binds `127.0.0.1` by default. Every route is unauthenticated and the
+journal holds your full session transcripts, so `--host` is an explicit choice —
+only pass it on a network you trust.
 
 The server auto-syncs remote sources and re-ingests on a configurable interval (default: 60 seconds).
 

@@ -149,10 +149,23 @@ switch (command) {
       return portIdx !== -1 ? parseInt(process.argv[portIdx + 1]!) : config.port;
     })();
 
-    console.log(`Engineering Notebook running at http://localhost:${port}`);
+    // Bind loopback by default. Every route is unauthenticated and the journal
+    // holds full session transcripts, so Bun's default of every interface put
+    // the whole corpus on the local network — while this line still logged a
+    // reassuring "localhost". Exposing it is now a deliberate --host choice.
+    const hostname = (() => {
+      const hostIdx = process.argv.indexOf("--host");
+      return hostIdx !== -1 ? process.argv[hostIdx + 1]! : "127.0.0.1";
+    })();
+
+    console.log(`Engineering Notebook running at http://${hostname}:${port}`);
+    if (hostname !== "127.0.0.1" && hostname !== "localhost") {
+      console.log(`  ⚠ reachable beyond this machine, and every route is unauthenticated`);
+    }
     Bun.serve({
       fetch: app.fetch,
       port,
+      hostname,
     });
     break;
   }
