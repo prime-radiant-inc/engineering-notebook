@@ -247,4 +247,25 @@ describe("parseSession", () => {
     const session = parseSession(perplexityFixturePath);
     expect(session.messageCount).toBe(session.messages.length);
   });
+
+  test("groups all Perplexity conversations under one project", () => {
+    // Keying the project off the conversation title made every conversation
+    // its own single-session project, burying real repos in the Projects and
+    // Calendar views and costing one summarization call per conversation.
+    const search = parseSession(perplexityFixturePath);
+    const computer = parseSession(perplexityComputerFixturePath);
+    expect(search.projectPath).toBe("/perplexity");
+    expect(search.projectName).toBe("perplexity");
+    expect(computer.projectName).toBe(search.projectName);
+  });
+
+  test("keeps the Perplexity conversation title on the session", () => {
+    const session = parseSession(perplexityFixturePath);
+    expect(session.title).toBe("how do i change the resolution on a mac");
+  });
+
+  test("leaves title undefined for formats that do not supply one", () => {
+    expect(parseSession(fixturePath).title).toBeUndefined();
+    expect(parseSession(codexFixturePath).title).toBeUndefined();
+  });
 });

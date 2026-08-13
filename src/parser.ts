@@ -14,6 +14,12 @@ export type ParsedSession = {
   parentSessionId: string | null;
   projectPath: string;
   projectName: string;
+  /**
+   * Title supplied by the source format, when it has one. Perplexity names
+   * every conversation; Claude Code and Codex do not, and leave this undefined
+   * so `titles.ts` generates one.
+   */
+  title?: string;
   userDisplayName: string;
   assistantDisplayName: string;
   gitBranch: string | null;
@@ -218,6 +224,7 @@ export function parseSession(filePath: string): ParsedSession {
 
   let perplexityFormat = false;
   let perplexityAuthor = "";
+  let perplexityTitle = "";
 
   for (const line of lines) {
     let parsed: RawRecord | CodexRecord | PerplexityMetaRecord | PerplexityTurnRecord;
@@ -256,7 +263,12 @@ export function parseSession(filePath: string): ParsedSession {
       if (perplexityRecord.type === "perplexity_meta") {
         const meta = perplexityRecord as PerplexityMetaRecord;
         if (meta.session_id) sessionId = meta.session_id;
-        if (meta.title) projectPath = `/perplexity/${meta.title}`;
+        // Group every Perplexity conversation under one project rather than
+        // keying the project off the conversation title, which would make each
+        // conversation its own single-session project. A Perplexity Space
+        // (project_id) is a real grouping, so it gets its own project.
+        projectPath = meta.project_id ? `/perplexity/${meta.project_id}` : "/perplexity";
+        if (meta.title) perplexityTitle = meta.title;
         if (meta.created_at && !firstTimestamp) firstTimestamp = meta.created_at;
         if (meta.updated_at) lastTimestamp = meta.updated_at;
         if (meta.author_username) {
@@ -400,6 +412,7 @@ export function parseSession(filePath: string): ParsedSession {
     parentSessionId,
     projectPath,
     projectName,
+    title: perplexityTitle || undefined,
     userDisplayName,
     assistantDisplayName,
     gitBranch,

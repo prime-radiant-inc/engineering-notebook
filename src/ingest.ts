@@ -74,8 +74,8 @@ export function ingestSessions(
     ON CONFLICT(id) DO UPDATE SET path = excluded.path
   `);
   const insertSession = db.prepare(`
-    INSERT INTO sessions (id, parent_session_id, project_id, project_path, source_path, started_at, ended_at, git_branch, version, message_count, is_subagent, ingested_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+    INSERT INTO sessions (id, parent_session_id, project_id, project_path, source_path, started_at, ended_at, git_branch, version, message_count, is_subagent, title, title_source, ingested_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
   `);
   const insertConvo = db.prepare(`
     INSERT INTO conversations (session_id, conversation_markdown, extracted_at)
@@ -142,7 +142,12 @@ export function ingestSessions(
           session.gitBranch,
           session.version,
           session.messageCount,
-          isSubagent
+          isSubagent,
+          // A title the source format already supplies; `titles.ts` only
+          // generates for sessions that have none, so this avoids paying an
+          // LLM call to reinvent a title Perplexity handed us.
+          session.title ?? null,
+          session.title ? "source" : null
         );
         insertConvo.run(session.sessionId, session.toMarkdown());
       })();
