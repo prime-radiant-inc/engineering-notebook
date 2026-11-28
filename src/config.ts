@@ -48,8 +48,16 @@ export type Config = {
   title_provider?: SummaryProvider;
 };
 
+/**
+ * Directory holding config.json and, by default, the database. NOTEBOOK_CONFIG
+ * overrides it, so tests and alternate setups never read or write the real one.
+ */
+export function resolveConfigDir(): string {
+  return process.env.NOTEBOOK_CONFIG || join(homedir(), ".config", "engineering-notebook");
+}
+
 export function defaultConfig(): Config {
-  const configDir = join(homedir(), ".config", "engineering-notebook");
+  const configDir = resolveConfigDir();
   return {
     sources: ["~/.claude/projects", "~/.codex/sessions", "~/.perplexity/sessions"],
     exclude: ["-private-tmp*", "*-skill-test-*"],
@@ -63,7 +71,7 @@ export function defaultConfig(): Config {
 }
 
 export function resolveConfigPath(): string {
-  return join(homedir(), ".config", "engineering-notebook", "config.json");
+  return join(resolveConfigDir(), "config.json");
 }
 
 export function loadConfig(path?: string): Config {

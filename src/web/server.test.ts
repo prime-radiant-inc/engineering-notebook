@@ -1,9 +1,8 @@
 import { describe, test, expect, beforeEach, afterEach } from "bun:test";
 import {
-  existsSync,
   readFileSync,
   readdirSync,
-  writeFileSync,
+  mkdirSync,
   mkdtempSync,
   rmSync,
 } from "fs";
@@ -23,21 +22,25 @@ describe("server", () => {
   let tempDir: string;
   let db: ReturnType<typeof initDb>;
   let syncManager: SyncManager;
-  let originalConfigContent: string | null = null;
-  const configPath = resolveConfigPath();
+  let configPath: string;
+  let originalConfigDir: string | undefined;
 
   beforeEach(() => {
     tempDir = mkdtempSync(join(tmpdir(), "notebook-server-test-"));
     db = initDb(join(tempDir, "test.db"));
 
-    // Backup real config before each test
-    if (existsSync(configPath)) {
-      originalConfigContent = readFileSync(configPath, "utf-8");
-    } else {
-      originalConfigContent = null;
-    }
+    // Everything the server reads or writes lives under tempDir. This suite
+    // used to overwrite the real ~/.config/engineering-notebook/config.json
+    // with defaults for the length of each test, and POST /hx/sync ingested
+    // the real session directories — slow enough to time out, and one killed
+    // run away from losing the real config.
+    originalConfigDir = process.env.NOTEBOOK_CONFIG;
+    process.env.NOTEBOOK_CONFIG = join(tempDir, "config");
+    configPath = resolveConfigPath();
 
-    const config = defaultConfig();
+    const sourcesDir = join(tempDir, "sources");
+    mkdirSync(sourcesDir);
+    const config = { ...defaultConfig(), sources: [sourcesDir] };
     saveConfig(configPath, config);
     syncManager = new SyncManager(config, db);
   });
@@ -47,10 +50,8 @@ describe("server", () => {
     closeDb();
     rmSync(tempDir, { recursive: true, force: true });
 
-    // Restore real config
-    if (originalConfigContent !== null) {
-      writeFileSync(configPath, originalConfigContent);
-    }
+    if (originalConfigDir === undefined) delete process.env.NOTEBOOK_CONFIG;
+    else process.env.NOTEBOOK_CONFIG = originalConfigDir;
   });
 
   /** Build a FormData with all required settings fields plus any extras */

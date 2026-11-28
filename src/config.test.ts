@@ -1,5 +1,12 @@
 import { describe, test, expect, beforeEach, afterEach } from "bun:test";
-import { loadConfig, saveConfig, defaultConfig, expandPath, type Config } from "./config";
+import {
+  loadConfig,
+  saveConfig,
+  defaultConfig,
+  expandPath,
+  resolveConfigPath,
+  type Config,
+} from "./config";
 import { mkdtempSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
 import { homedir } from "os";
@@ -159,5 +166,27 @@ describe("weekly report config", () => {
     expect(loaded.week_start_day).toBe(1);
     expect(loaded.reports_dir).toBe("~/reports");
     expect(loaded.report_template_url).toBe("https://example.com/t.md");
+  });
+});
+
+describe("NOTEBOOK_CONFIG", () => {
+  const original = process.env.NOTEBOOK_CONFIG;
+
+  afterEach(() => {
+    if (original === undefined) delete process.env.NOTEBOOK_CONFIG;
+    else process.env.NOTEBOOK_CONFIG = original;
+  });
+
+  test("moves config.json and the default database out of the home directory", () => {
+    process.env.NOTEBOOK_CONFIG = "/tmp/notebook-elsewhere";
+    expect(resolveConfigPath()).toBe("/tmp/notebook-elsewhere/config.json");
+    expect(defaultConfig().db_path).toBe("/tmp/notebook-elsewhere/notebook.db");
+  });
+
+  test("unset, the config lives under ~/.config/engineering-notebook", () => {
+    delete process.env.NOTEBOOK_CONFIG;
+    expect(resolveConfigPath()).toBe(
+      join(homedir(), ".config", "engineering-notebook", "config.json")
+    );
   });
 });
