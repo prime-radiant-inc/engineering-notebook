@@ -350,6 +350,23 @@ describe("server", () => {
       expect(html).toContain("2026-W31");
     });
 
+    test("GET /reports?week=2026-W31&version=1 parses version from query", async () => {
+      const app = createApp(db, syncManager);
+      const res = await app.request("/reports?week=2026-W31&version=1");
+      expect(res.status).toBe(200);
+      const html = await res.text();
+      expect(html).toContain("Weekly Report");
+      expect(html).toContain("v1");
+    });
+
+    test("GET /reports?week=2026-W31&version=2 parses version=2 from query", async () => {
+      const app = createApp(db, syncManager);
+      const res = await app.request("/reports?week=2026-W31&version=2");
+      expect(res.status).toBe(200);
+      const html = await res.text();
+      expect(html).toContain("v2");
+    });
+
     test("GET /reports?week=not-a-week does not 500 — friendly 400 instead", async () => {
       const app = createApp(db, syncManager);
       const res = await app.request("/reports?week=not-a-week");
@@ -374,6 +391,36 @@ describe("server", () => {
       expect(res.status).toBe(200);
       const html = await res.text();
       expect(html).toContain("Unknown job");
+    });
+
+    test("GET /reports uses TwoPanelContent with panelIndex and panelMain", async () => {
+      const app = createApp(db, syncManager);
+      const res = await app.request("/reports");
+      expect(res.status).toBe(200);
+      const html = await res.text();
+      expect(html).toContain('id="panel-index"');
+      expect(html).toContain('id="panel-main"');
+      expect(html).toContain('class="panel panel-index two-panel"');
+      expect(html).toContain("reports-index");
+    });
+
+    test("GET /reports?version=1 renders specific version in panelMain", async () => {
+      const { storeReport } = await import("../reports");
+      const { weekRangeForLabel } = await import("../week");
+      storeReport(db, {
+        range: weekRangeForLabel("2026-W31"),
+        markdown: "## Specific version",
+        entryIds: [1],
+        templateSource: "default",
+        model: "test-model",
+      });
+      
+      const app = createApp(db, syncManager);
+      const res = await app.request("/reports?week=2026-W31&version=1");
+      expect(res.status).toBe(200);
+      const html = await res.text();
+      expect(html).toContain("Specific version");
+      expect(html).toContain('class="panel panel-main"');
     });
   });
 

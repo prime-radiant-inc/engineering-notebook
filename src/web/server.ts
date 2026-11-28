@@ -130,9 +130,10 @@ export function createApp(db: Database, syncManager: SyncManager, opts: { react?
   // Reports
   app.get("/reports", async (c) => {
     const { weekRangeForLabel, lastCompletedWeek } = await import("../week");
-    const { renderReports } = await import("./views/reports");
+    const { renderReports, renderReportsIndex } = await import("./views/reports");
     const startDay = loadConfig().week_start_day ?? 1;
     const week = c.req.query("week");
+    const version = c.req.query("version") ? parseInt(c.req.query("version")!, 10) : undefined;
     let range;
     try {
       range = week
@@ -144,7 +145,8 @@ export function createApp(db: Database, syncManager: SyncManager, opts: { react?
     }
     return c.html(renderLayout(`Report ${range.label}`, {
       activeTab: "reports",
-      fullBody: renderReports(db, range.label),
+      panelIndex: renderReportsIndex(db, range.label, version ?? null),
+      panelMain: renderReports(db, range.label, version),
     }));
   });
 
