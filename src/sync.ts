@@ -148,20 +148,20 @@ export class SyncManager {
       const remoteSources =
         this.config.remote_sources?.filter((s) => s.enabled) || [];
       const results: SyncResult[] = [];
+      const sources = this.config.sources.map(expandPath);
       if (remoteSources.length > 0) {
         const syncResult = await syncAllRemoteSources(remoteSources, (r) =>
           results.push(r)
         );
-        const sources = this.config.sources.map(expandPath);
         sources.push(...syncResult.cachedPaths);
-        const files = scanSources(sources, this.config.exclude);
-        const ingestResult = ingestSessions(files, this.db, false);
-        this.status.lastIngestStats = {
-          ingested: ingestResult.ingested,
-          skipped: ingestResult.skipped,
-          errors: ingestResult.errors.length,
-        };
       }
+      const files = scanSources(sources, this.config.exclude);
+      const ingestResult = ingestSessions(files, this.db, false);
+      this.status.lastIngestStats = {
+        ingested: ingestResult.ingested,
+        skipped: ingestResult.skipped,
+        errors: ingestResult.errors.length,
+      };
       this.status.lastResults = results;
       this.status.lastRun = new Date();
     } finally {
@@ -197,7 +197,10 @@ export class SyncManager {
         undefined,
         undefined,
         this.config.day_start_hour,
-        this.config.summary_instructions
+        this.config.summary_instructions,
+        this.config.summary_provider,
+        false,
+        this.config.title_provider
       );
       this.status.lastSummarizeStats = {
         summarized: result.summarized,
@@ -217,7 +220,10 @@ export class SyncManager {
       this.db, date, projectId, this.config.day_start_hour
     );
     if (groups.length === 0) return null;
-    const result = await summarizeGroup(groups[0]!, this.db, this.config.summary_instructions);
+    const result = await summarizeGroup(
+      groups[0]!, this.db, this.config.summary_instructions, this.config.summary_provider,
+      this.config.title_provider
+    );
     if (result.skipped) return null;
     const row = this.db.query(
       `SELECT id FROM journal_entries WHERE project_id = ? AND date = ?`

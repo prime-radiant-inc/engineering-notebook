@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
+import { completeWithModel, providerModel, DEFAULT_CLAUDE_MODEL, type SummaryProvider } from "./llm";
 
-const SUMMARIZE_MODEL = "claude-haiku-4-5-20251001";
+const SUMMARIZE_MODEL = DEFAULT_CLAUDE_MODEL;
 
 async function readStream(stream: ReadableStream<Uint8Array> | null): Promise<string> {
   if (!stream) return "";
@@ -131,7 +132,8 @@ export function groupSessionsByDateAndProject(
   db: Database,
   filterDate?: string,
   filterProject?: string,
-  dayStartHour: number = 5
+  dayStartHour: number = 5,
+  regenerate: boolean = false
 ): SessionGroup[] {
   // Build a simple WHERE clause — no NOT EXISTS in SQL.
   // We filter out already-summarized (project, date) combos in TypeScript
@@ -223,16 +225,24 @@ export function groupSessionsByDateAndProject(
     }
   }
 
-  // Filter out already-summarized combos
   const result: SessionGroup[] = [];
   for (const group of groups.values()) {
-    const key = `${group.date}|${group.projectId}`;
-    if (!summarized.has(key)) {
-      // Apply filterDate check against logical date
-      if (!filterDate || group.date === filterDate) {
-        result.push(group);
-      }
-    }
+    // Apply the date filter against the logical date.
+    if (filterDate && group.date !== filterDate) continue;
+
+    // Skip combos that already have an entry. Refreshing one is still possible,
+    // but it now takes an explicit `regenerate` — naming a date no longer implies
+    // it.
+    //
+    // Naming the date used to be the refresh signal, on the reasoning that a day
+    // still in progress gets summarized before it is over. That reasoning holds
+    // for *today*, but it made every re-run of a past date redo work that was
+    // already done, and it made a group that can never succeed — a transcript
+    // too large for the model's context — fail again on every single run,
+    // reporting a failure for a day that is in fact already written.
+    if (!regenerate && summarized.has(`${group.date}|${group.projectId}`)) continue;
+
+    result.push(group);
   }
 
   return result;
@@ -337,7 +347,8 @@ export function parseSummaryResponse(response: string): SummaryResult {
 export function upsertJournalEntry(
   db: Database,
   group: SessionGroup,
-  result: SummaryResult
+  result: SummaryResult,
+  modelUsed: string = SUMMARIZE_MODEL
 ): void {
   if (result.skipped) {
     db.prepare(
@@ -354,7 +365,7 @@ export function upsertJournalEntry(
       group.projectId,
       JSON.stringify(group.sessionIds),
       result.skipReason || "No reason given",
-      SUMMARIZE_MODEL
+      modelUsed
     );
     return;
   }
@@ -380,7 +391,7 @@ export function upsertJournalEntry(
     result.summary,
     JSON.stringify(result.topics),
     JSON.stringify(result.openQuestions),
-    SUMMARIZE_MODEL
+    modelUsed
   );
 }
 
@@ -388,47 +399,31 @@ export function upsertJournalEntry(
 export async function summarizeGroup(
   group: SessionGroup,
   db: Database,
-  summaryInstructions?: string
+  summaryInstructions?: string,
+  provider?: SummaryProvider,
+  titleProvider?: SummaryProvider
 ): Promise<{ skipped: boolean; skipReason?: string }> {
-  const { query } = await import("@anthropic-ai/claude-agent-sdk");
   const prompt = buildSummaryPrompt(group, summaryInstructions);
 
-  let responseText = "";
-
-  const env = { ...process.env };
-  delete env.CLAUDECODE;
-
-  const result = query({
-    prompt,
-    options: {
-      model: SUMMARIZE_MODEL,
-      maxTurns: 1,
-      tools: [],
-      permissionMode: "bypassPermissions",
-      allowDangerouslySkipPermissions: true,
-      persistSession: false,
-      env,
-    },
-  });
-
-  for await (const message of result) {
-    if (message.type === "assistant") {
-      const content = message.message.content;
-      for (const block of content) {
-        if ("text" in block && typeof block.text === "string") {
-          responseText += block.text;
-        }
-      }
-    }
-  }
-
-  if (!responseText.trim()) {
-    throw new Error("Empty response from LLM");
-  }
+  const { text: responseText, model } = await completeWithModel(prompt, provider);
 
   const parsed = parseSummaryResponse(responseText);
 
-  upsertJournalEntry(db, group, parsed);
+  upsertJournalEntry(db, group, parsed, model);
+
+  // Give each summarized session a Desktop-style title if it doesn't already
+  // have one (Desktop/user titles and existing generated ones are left alone).
+  const { titleSession } = await import("./titles");
+  for (const sid of group.sessionIds) {
+    try {
+      const row = db.query("SELECT title, COALESCE(is_subagent, 0) AS sub FROM sessions WHERE id = ?").get(sid) as
+        | { title: string | null; sub: number } | null;
+      if (row && !row.title && !row.sub) await titleSession(db, sid, titleProvider ?? provider);
+    } catch {
+      // title generation is best-effort; never fail a summary over it
+    }
+  }
+
   return { skipped: parsed.skipped, skipReason: parsed.skipped ? parsed.skipReason : undefined };
 }
 
@@ -439,15 +434,29 @@ export async function summarizeAll(
   filterProject?: string,
   onProgress?: (done: number, total: number, group: SessionGroup) => void,
   dayStartHour: number = 5,
-  summaryInstructions?: string
+  summaryInstructions?: string,
+  provider?: SummaryProvider,
+  regenerate: boolean = false,
+  titleProvider?: SummaryProvider
 ): Promise<{ summarized: number; skipped: number; skipReasons: string[]; errors: string[] }> {
-  const groups = groupSessionsByDateAndProject(db, filterDate, filterProject, dayStartHour);
+  const groups = groupSessionsByDateAndProject(db, filterDate, filterProject, dayStartHour, regenerate);
   let summarized = 0;
   let skipped = 0;
   const skipReasons: string[] = [];
   const errors: string[] = [];
 
-  if (groups.length > 0) {
+  // Apply any Claude Desktop titles up front so summarization only LLM-generates
+  // titles for sessions that genuinely lack one.
+  try {
+    const { applyDesktopTitles } = await import("./titles");
+    applyDesktopTitles(db);
+  } catch {
+    // no Desktop data / reader unavailable — fine, we'll generate as needed
+  }
+
+  // Only Claude needs a local login; an OpenAI-compatible endpoint authenticates
+  // with its own key, so don't block on Claude auth there.
+  if (groups.length > 0 && provider?.type !== "openai") {
     const authIssue = await getClaudeAuthIssue();
     if (authIssue) {
       errors.push(authIssue);
@@ -458,7 +467,7 @@ export async function summarizeAll(
   for (const group of groups) {
     try {
       onProgress?.(summarized + skipped, groups.length, group);
-      const result = await summarizeGroup(group, db, summaryInstructions);
+      const result = await summarizeGroup(group, db, summaryInstructions, provider, titleProvider);
       if (result.skipped) {
         skipped++;
         if (result.skipReason) skipReasons.push(result.skipReason);

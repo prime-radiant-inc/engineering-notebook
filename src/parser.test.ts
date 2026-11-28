@@ -6,6 +6,67 @@ const fixturePath = join(import.meta.dir, "../tests/fixtures/test-session-1.json
 const codexFixturePath = join(import.meta.dir, "../tests/fixtures/test-codex-session-1.jsonl");
 const subagentFixturePath = join(import.meta.dir, "../tests/fixtures/parent-session-id/subagents/agent-aba4e4e.jsonl");
 const commandFixturePath = join(import.meta.dir, "../tests/fixtures/test-command-messages.jsonl");
+const opencodeFixturePath = join(import.meta.dir, "../tests/fixtures/test-opencode-session-1.jsonl");
+const opencodeSubagentFixturePath = join(import.meta.dir, "../tests/fixtures/test-opencode-subagent.jsonl");
+const perplexityFixturePath = join(import.meta.dir, "../tests/fixtures/test-perplexity-session-1.jsonl");
+const perplexityComputerFixturePath = join(import.meta.dir, "../tests/fixtures/test-perplexity-session-computer.jsonl");
+
+describe("parseSession (OpenCode format)", () => {
+  test("extracts session metadata from the opencode_meta record", () => {
+    const session = parseSession(opencodeFixturePath);
+    expect(session.sessionId).toBe("ses_abc123");
+    expect(session.projectPath).toBe("/Users/jesse/projects/myapp");
+    expect(session.projectName).toBe("myapp");
+    expect(session.version).toBe("1.18.0");
+    expect(session.assistantDisplayName).toBe("OpenCode");
+  });
+
+  test("parses user and assistant messages", () => {
+    const session = parseSession(opencodeFixturePath);
+    expect(session.messages.length).toBe(3);
+    expect(session.messages[0]!.role).toBe("user");
+    expect(session.messages[0]!.text).toBe("Add retry logic to the fetch helper");
+    expect(session.messages[1]!.role).toBe("assistant");
+  });
+
+  test("uses record timestamps for session bounds", () => {
+    const session = parseSession(opencodeFixturePath);
+    expect(session.startedAt).toBe("2026-07-06T14:22:31.718Z");
+    expect(session.endedAt).toBe("2026-07-06T14:25:10.000Z");
+  });
+
+  test("leaves parentSessionId null for a root session", () => {
+    const session = parseSession(opencodeFixturePath);
+    expect(session.parentSessionId).toBeNull();
+  });
+
+  test("sets parentSessionId for a subagent session", () => {
+    const session = parseSession(opencodeSubagentFixturePath);
+    expect(session.parentSessionId).toBe("ses_abc123");
+  });
+
+  test("flags a session with a parent as a subagent", () => {
+    const session = parseSession(opencodeSubagentFixturePath);
+    expect(session.isSubagent).toBe(true);
+  });
+
+  test("does not flag a root session as a subagent", () => {
+    const session = parseSession(opencodeFixturePath);
+    expect(session.isSubagent).toBe(false);
+  });
+
+  test("leaves isSubagent undefined for Claude Code sessions so path detection still applies", () => {
+    // Claude Code records a parentSessionId for continuations as well as
+    // subagents, so the parser must not claim to know which this is.
+    const session = parseSession(fixturePath);
+    expect(session.isSubagent).toBeUndefined();
+  });
+
+  test("does not misdetect OpenCode sessions as Codex", () => {
+    const session = parseSession(opencodeFixturePath);
+    expect(session.assistantDisplayName).not.toBe("Codex");
+  });
+});
 
 describe("parseSession", () => {
   test("extracts session metadata", () => {
@@ -119,11 +180,92 @@ describe("parseSession", () => {
     expect(session.endedAt).toBeTruthy();
   });
 
+  test("subagent file links to its parent session id", () => {
+    // The parent's sessionId appears in every record; it is the link back to
+    // the originating session (but must NOT trigger continuation record-skipping).
+    const session = parseSession(subagentFixturePath);
+    expect(session.parentSessionId).toBe("b013d855-ab92-4740-9b0a-385abb8a1d8c");
+    expect(session.messages.length).toBe(3);
+  });
+
   test("cleans command-message tags from user messages", () => {
     const session = parseSession(commandFixturePath);
     const userMessages = session.messages.filter((m) => m.role === "user");
     expect(userMessages.length).toBe(2);
     expect(userMessages[0]!.text).toBe("/brainstorm fix the login bug");
     expect(userMessages[1]!.text).toBe("/commit");
+  });
+
+  // ── Perplexity session tests ──
+
+  test("parses Perplexity search session metadata", () => {
+    const session = parseSession(perplexityFixturePath);
+    expect(session.sessionId).toBe("test-perplexity-1");
+    expect(session.assistantDisplayName).toBe("Perplexity");
+    expect(session.userDisplayName).toBe("artinnj");
+    expect(session.startedAt).toBe("2026-08-12T14:28:20.469786");
+    expect(session.endedAt).toBe("2026-08-12T14:28:26.490776");
+    expect(session.gitBranch).toBeNull();
+    expect(session.parentSessionId).toBeNull();
+  });
+
+  test("extracts user/assistant messages from Perplexity turns", () => {
+    const session = parseSession(perplexityFixturePath);
+    // 2 turns x 2 messages (user + assistant) = 4 messages
+    expect(session.messages.length).toBe(4);
+    expect(session.messages[0]!.role).toBe("user");
+    expect(session.messages[0]!.text).toContain("how do i change the resolution");
+    expect(session.messages[1]!.role).toBe("assistant");
+    expect(session.messages[1]!.text).toContain("Apple menu");
+    expect(session.messages[2]!.role).toBe("user");
+    expect(session.messages[2]!.text).toContain("older macos");
+    expect(session.messages[3]!.role).toBe("assistant");
+    expect(session.messages[3]!.text).toContain("System Preferences");
+  });
+
+  test("uses Perplexity label in markdown for search sessions", () => {
+    const session = parseSession(perplexityFixturePath);
+    const md = session.toMarkdown();
+    expect(md).toContain("# Session:");
+    expect(md).toContain("**artinnj");
+    expect(md).toContain("**Perplexity");
+    expect(md).not.toContain("**Claude");
+    expect(md).not.toContain("**Codex");
+  });
+
+  test("parses Perplexity Computer session with correct assistant name", () => {
+    const session = parseSession(perplexityComputerFixturePath);
+    expect(session.assistantDisplayName).toBe("Perplexity Computer");
+    expect(session.sessionId).toBe("test-perplexity-computer-1");
+    // 3 turns x 2 = 6 messages
+    expect(session.messages.length).toBe(6);
+    expect(session.startedAt).toBe("2026-08-10T18:00:00.000000");
+    expect(session.endedAt).toBe("2026-08-10T19:30:00.000000");
+  });
+
+  test("Perplexity session messageCount matches messages array", () => {
+    const session = parseSession(perplexityFixturePath);
+    expect(session.messageCount).toBe(session.messages.length);
+  });
+
+  test("groups all Perplexity conversations under one project", () => {
+    // Keying the project off the conversation title made every conversation
+    // its own single-session project, burying real repos in the Projects and
+    // Calendar views and costing one summarization call per conversation.
+    const search = parseSession(perplexityFixturePath);
+    const computer = parseSession(perplexityComputerFixturePath);
+    expect(search.projectPath).toBe("/perplexity");
+    expect(search.projectName).toBe("perplexity");
+    expect(computer.projectName).toBe(search.projectName);
+  });
+
+  test("keeps the Perplexity conversation title on the session", () => {
+    const session = parseSession(perplexityFixturePath);
+    expect(session.title).toBe("how do i change the resolution on a mac");
+  });
+
+  test("leaves title undefined for formats that do not supply one", () => {
+    expect(parseSession(fixturePath).title).toBeUndefined();
+    expect(parseSession(codexFixturePath).title).toBeUndefined();
   });
 });

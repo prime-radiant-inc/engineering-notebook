@@ -14,6 +14,12 @@ export type ParsedSession = {
   parentSessionId: string | null;
   projectPath: string;
   projectName: string;
+  /**
+   * Title supplied by the source format, when it has one. Perplexity names
+   * every conversation; Claude Code and Codex do not, and leave this undefined
+   * so `titles.ts` generates one.
+   */
+  title?: string;
   userDisplayName: string;
   assistantDisplayName: string;
   gitBranch: string | null;
@@ -22,6 +28,12 @@ export type ParsedSession = {
   endedAt: string | null;
   messages: ParsedMessage[];
   messageCount: number;
+  /**
+   * Whether this session is a subagent run, when the format states it
+   * outright. Left undefined for Claude Code, whose parentSessionId covers
+   * continuations too and so is decided from the file path instead.
+   */
+  isSubagent?: boolean;
   toMarkdown: () => string;
 };
 
@@ -39,6 +51,19 @@ type RawRecord = {
   timestamp?: string;
   uuid?: string;
   isCompactSummary?: boolean;
+};
+
+type OpenCodeMetaRecord = {
+  type: string;
+  timestamp?: string;
+  payload?: {
+    id?: string;
+    cwd?: string;
+    title?: string;
+    version?: string;
+    parent_id?: string | null;
+    model?: string | null;
+  };
 };
 
 type CodexRecord = {
@@ -59,6 +84,27 @@ type CodexRecord = {
       text?: string;
     }>;
   };
+};
+
+type PerplexityMetaRecord = {
+  type: string; // "perplexity_meta"
+  session_id?: string;
+  title?: string;
+  status?: string;
+  created_at?: string;
+  updated_at?: string;
+  author_username?: string;
+  project_id?: string | null;
+  url?: string;
+  source?: string; // "search" | "computer"
+};
+
+type PerplexityTurnRecord = {
+  type: string; // "perplexity_turn"
+  turn?: number;
+  query?: string;
+  answer?: string;
+  timestamp?: string;
 };
 
 type ContentBlock = {
@@ -165,6 +211,7 @@ export function parseSession(filePath: string): ParsedSession {
 
   let firstRecordSessionId: string | null = null;
   let parentSessionId: string | null = null;
+  let continuationParentId: string | null = null;
   let projectPath = "";
   let gitBranch: string | null = null;
   let version: string | null = null;
@@ -172,16 +219,85 @@ export function parseSession(filePath: string): ParsedSession {
   let lastTimestamp: string | null = null;
   const messages: ParsedMessage[] = [];
   let codexFormat = false;
+  let openCodeFormat = false;
   let assistantDisplayName = "Claude";
 
+  let perplexityFormat = false;
+  let perplexityAuthor = "";
+  let perplexityTitle = "";
+
   for (const line of lines) {
-    let parsed: RawRecord | CodexRecord;
+    let parsed: RawRecord | CodexRecord | PerplexityMetaRecord | PerplexityTurnRecord;
     try {
       parsed = JSON.parse(line);
     } catch {
       continue; // skip malformed lines
     }
 
+    // OpenCode sessions are staged by the adapter as an `opencode_meta` header
+    // followed by Claude-Code-shaped message records, so only the header needs
+    // handling here — the message records fall through to the normal path.
+    const openCodeRecord = parsed as OpenCodeMetaRecord;
+    if (openCodeRecord.type === "opencode_meta") {
+      assistantDisplayName = "OpenCode";
+      openCodeFormat = true;
+
+      if (openCodeRecord.timestamp) {
+        if (!firstTimestamp) firstTimestamp = openCodeRecord.timestamp;
+        lastTimestamp = openCodeRecord.timestamp;
+      }
+
+      const payload = openCodeRecord.payload;
+      if (payload?.id) sessionId = payload.id;
+      if (payload?.cwd && !projectPath) projectPath = payload.cwd;
+      if (payload?.version && !version) version = payload.version;
+      if (payload?.parent_id) parentSessionId = payload.parent_id;
+      continue;
+    }
+
+    // ── Perplexity format ──
+    const perplexityRecord = parsed as PerplexityMetaRecord | PerplexityTurnRecord;
+    if (perplexityRecord.type === "perplexity_meta" || perplexityFormat) {
+      perplexityFormat = true;
+
+      if (perplexityRecord.type === "perplexity_meta") {
+        const meta = perplexityRecord as PerplexityMetaRecord;
+        if (meta.session_id) sessionId = meta.session_id;
+        // Group every Perplexity conversation under one project rather than
+        // keying the project off the conversation title, which would make each
+        // conversation its own single-session project. A Perplexity Space
+        // (project_id) is a real grouping, so it gets its own project.
+        projectPath = meta.project_id ? `/perplexity/${meta.project_id}` : "/perplexity";
+        if (meta.title) perplexityTitle = meta.title;
+        if (meta.created_at && !firstTimestamp) firstTimestamp = meta.created_at;
+        if (meta.updated_at) lastTimestamp = meta.updated_at;
+        if (meta.author_username) {
+          perplexityAuthor = meta.author_username;
+        }
+        if (meta.source === "computer") {
+          assistantDisplayName = "Perplexity Computer";
+        } else {
+          assistantDisplayName = "Perplexity";
+        }
+        continue;
+      }
+
+      if (perplexityRecord.type !== "perplexity_turn") continue;
+
+      const turn = perplexityRecord as PerplexityTurnRecord;
+      const turnTimestamp = turn.timestamp || lastTimestamp || firstTimestamp || "";
+
+      // Each turn produces a user message (query) and an assistant message (answer)
+      if (turn.query) {
+        messages.push({ role: "user", text: turn.query, timestamp: turnTimestamp });
+      }
+      if (turn.answer) {
+        messages.push({ role: "assistant", text: turn.answer, timestamp: turnTimestamp });
+      }
+      continue;
+    }
+
+    // ── Codex format ──
     const codexRecord = parsed as CodexRecord;
     if (codexRecord.type === "session_meta" || codexFormat) {
       codexFormat = true;
@@ -231,13 +347,19 @@ export function parseSession(filePath: string): ParsedSession {
     const isSubagentFile = filePath.includes("/subagents/");
     if (record.sessionId && !firstRecordSessionId) {
       firstRecordSessionId = record.sessionId;
-      if (!isSubagentFile && firstRecordSessionId !== fileSessionId) {
+      if (firstRecordSessionId !== fileSessionId) {
+        // The link back to the originating session — recorded for BOTH
+        // subagents and continuations.
         parentSessionId = firstRecordSessionId;
+        // Only true continuations replay the parent's records as a prefix to
+        // skip. A subagent's own records all carry the parent's sessionId, so
+        // skipping them would erase the whole transcript.
+        if (!isSubagentFile) continuationParentId = firstRecordSessionId;
       }
     }
 
     // For continuation files, skip prefix records from the parent session
-    if (parentSessionId && record.sessionId === parentSessionId) {
+    if (continuationParentId && record.sessionId === continuationParentId) {
       continue;
     }
 
@@ -277,9 +399,12 @@ export function parseSession(filePath: string): ParsedSession {
   }
 
   const projectName = projectNameFromPath(projectPath);
-  const userDisplayName = userDisplayNameFromPath(projectPath);
+  let userDisplayName = userDisplayNameFromPath(projectPath);
   if (codexFormat && assistantDisplayName === "Claude") {
     assistantDisplayName = "Codex";
+  }
+  if (perplexityFormat && perplexityAuthor) {
+    userDisplayName = perplexityAuthor;
   }
 
   return {
@@ -287,6 +412,7 @@ export function parseSession(filePath: string): ParsedSession {
     parentSessionId,
     projectPath,
     projectName,
+    title: perplexityTitle || undefined,
     userDisplayName,
     assistantDisplayName,
     gitBranch,
@@ -295,6 +421,7 @@ export function parseSession(filePath: string): ParsedSession {
     endedAt: lastTimestamp || null,
     messages,
     messageCount: messages.length,
+    isSubagent: openCodeFormat ? parentSessionId !== null : undefined,
     toMarkdown() {
       const startTime = firstTimestamp ? formatTime(firstTimestamp) : "??:??";
       const endTime = lastTimestamp ? formatTime(lastTimestamp) : "??:??";
