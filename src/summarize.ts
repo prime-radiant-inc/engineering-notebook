@@ -2,6 +2,19 @@ import { Database } from "bun:sqlite";
 
 const SUMMARIZE_MODEL = "claude-haiku-4-5-20251001";
 
+/** One summary call should take seconds; past this the call is aborted and counted as an error. */
+export const SUMMARIZE_TIMEOUT_MS = 180_000;
+
+/**
+ * The Claude Code CLI the SDK should run: the installed `claude` on PATH, the same one
+ * getClaudeAuthIssue() checks. The SDK's bundled CLI can fall behind the installed one's
+ * credential handling and then hang forever with no network activity (seen 2026-12-10,
+ * SDK 0.2.50 vs Claude Code 2.1.341). Returns undefined to fall back to the bundled CLI.
+ */
+export function installedClaudePath(which: (cmd: string) => string | null = Bun.which): string | undefined {
+  return which("claude") ?? undefined;
+}
+
 async function readStream(stream: ReadableStream<Uint8Array> | null): Promise<string> {
   if (!stream) return "";
   return await new Response(stream).text();
@@ -398,6 +411,9 @@ export async function summarizeGroup(
   const env = { ...process.env };
   delete env.CLAUDECODE;
 
+  const abortController = new AbortController();
+  const timer = setTimeout(() => abortController.abort(), SUMMARIZE_TIMEOUT_MS);
+
   const result = query({
     prompt,
     options: {
@@ -408,18 +424,29 @@ export async function summarizeGroup(
       allowDangerouslySkipPermissions: true,
       persistSession: false,
       env,
+      pathToClaudeCodeExecutable: installedClaudePath(),
+      abortController,
     },
   });
 
-  for await (const message of result) {
-    if (message.type === "assistant") {
-      const content = message.message.content;
-      for (const block of content) {
-        if ("text" in block && typeof block.text === "string") {
-          responseText += block.text;
+  try {
+    for await (const message of result) {
+      if (message.type === "assistant") {
+        const content = message.message.content;
+        for (const block of content) {
+          if ("text" in block && typeof block.text === "string") {
+            responseText += block.text;
+          }
         }
       }
     }
+  } catch (err) {
+    if (abortController.signal.aborted) {
+      throw new Error(`Summary call timed out after ${SUMMARIZE_TIMEOUT_MS / 1000}s`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
   }
 
   if (!responseText.trim()) {
